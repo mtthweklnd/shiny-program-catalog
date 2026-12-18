@@ -1,11 +1,27 @@
 # R/mod_manage_lists.R
-# Manage Lists tab: admin CRUD for Flags (with tone), Categories, Profit Centers,
-# and Managing Actuaries with FK-safe rename, soft-archive/restore, and guarded delete.
+# Manage Lists tab: admin CRUD for Flags (with tone), Categories (with tone),
+# Profit Centers (with unique 3-digit business code), and Assigned Actuaries
+# with FK-safe rename, soft-archive/restore, and guarded delete.
 
 mod_manage_lists_ui <- function(id) {
   ns <- shiny::NS(id)
 
-  make_add_bar <- function(list_key, placeholder, include_tone = FALSE) {
+  make_code_input <- function(input_id, label = "Business Code *", value = "", placeholder = "e.g., 101") {
+    el <- shiny::textInput(
+      input_id,
+      label = label,
+      value = value,
+      placeholder = placeholder,
+      width = "100%"
+    )
+    htmltools::tagQuery(el)$
+      find("input")$
+      addAttrs(maxlength = "3", inputmode = "numeric", pattern = "[0-9]{3}")$
+      addClass("apc-mono")$
+      allTags()
+  }
+
+  make_add_bar <- function(list_key, placeholder, include_tone = FALSE, include_code = FALSE) {
     htmltools::tags$div(
       class = "apc-manage-add-bar",
       htmltools::tags$div(
@@ -18,14 +34,20 @@ mod_manage_lists_ui <- function(id) {
           width = "100%"
         )
       ),
+      if (isTRUE(include_code)) {
+        htmltools::tags$div(
+          style = "width: 145px;",
+          make_code_input(ns("add_code_profit_centers"))
+        )
+      },
       if (isTRUE(include_tone)) {
         htmltools::tags$div(
-          style = "min-width: 150px;",
+          style = "min-width: 155px;",
           shiny::selectInput(
-            ns("add_tone_flags"),
-            label = "Badge Tone",
-            choices = FLAG_TONES,
-            selected = "navy",
+            ns(paste0("add_tone_", list_key)),
+            label = "Label Color",
+            choices = BADGE_TONES,
+            selected = if (identical(list_key, "flags")) "navy" else "sky",
             selectize = FALSE,
             width = "100%"
           )
@@ -46,10 +68,10 @@ mod_manage_lists_ui <- function(id) {
     htmltools::tags$div(
       class = "d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3",
       htmltools::tags$div(
-        htmltools::tags$h5(class = "mb-1 fw-bold", "Manage Controlled Lists"),
+        htmltools::tags$h5(class = "mb-1 fw-bold", "Manage Lists"),
         htmltools::tags$p(
           class = "text-muted small mb-0",
-          "Renames propagate cleanly via internal IDs. Archive items in use to hide them from new pickers without disrupting existing programs."
+          "Renaming an item updates it across all programs automatically. Archive items in use to hide them from new dropdowns while keeping existing programs and history intact."
         )
       ),
       shiny::checkboxInput(ns("show_archived"), "Show archived items", value = TRUE, width = "auto")
@@ -65,17 +87,17 @@ mod_manage_lists_ui <- function(id) {
       bslib::nav_panel(
         title = "Categories",
         value = "categories",
-        make_add_bar("categories", "e.g., Cyber, Marine, Aviation"),
+        make_add_bar("categories", "e.g., Cyber, Marine, Aviation", include_tone = TRUE),
         shiny::uiOutput(ns("table_categories"))
       ),
       bslib::nav_panel(
         title = "Profit Centers",
         value = "profit_centers",
-        make_add_bar("profit_centers", "e.g., Specialty Programs, Personal Lines"),
+        make_add_bar("profit_centers", "e.g., Specialty Programs, Personal Lines", include_code = TRUE),
         shiny::uiOutput(ns("table_profit_centers"))
       ),
       bslib::nav_panel(
-        title = "Managing Actuaries",
+        title = "Assigned Actuaries",
         value = "actuaries",
         make_add_bar("actuaries", "e.g., Jordan Patel"),
         shiny::uiOutput(ns("table_actuaries"))
@@ -96,6 +118,25 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
       with_db(function(con) db_get_all_lists(con, include_archived = TRUE), db_path = db_path)
     })
 
+    # Live preview badge inside the Edit modal for Flags and Categories
+    output$edit_tone_preview <- shiny::renderUI({
+      tgt <- rv_modal_target()
+      shiny::req(tgt, tgt$list_key %in% c("flags", "categories"))
+      lbl <- stringr::str_squish(as.character(input$edit_item_name %||% ""))
+      if (!nzchar(lbl)) lbl <- "Preview"
+      tone <- as.character(input$edit_item_tone %||% "slate")
+      chip <- if (identical(tgt$list_key, "flags")) {
+        flag_chip(lbl, tone = tone)
+      } else {
+        category_chip(lbl, tone = tone)
+      }
+      htmltools::tags$div(
+        class = "d-flex align-items-center gap-2 mb-3",
+        htmltools::tags$span(class = "text-muted small", "Preview:"),
+        chip
+      )
+    })
+
     # Shared renderer for each controlled list table
     render_list_table <- function(list_key) {
       df <- all_lists()[[list_key]]
@@ -108,6 +149,8 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
       }
 
       is_flags <- identical(list_key, "flags")
+      is_cats  <- identical(list_key, "categories")
+      is_pc    <- identical(list_key, "profit_centers")
       is_act   <- identical(list_key, "actuaries")
 
       rows <- lapply(seq_len(nrow(df)), function(i) {
@@ -124,17 +167,23 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
             class = "d-flex align-items-center gap-2",
             flag_chip(item_name, tone = df$tone[[i]], is_archived = archived)
           )
+        } else if (is_cats) {
+          htmltools::tags$div(
+            class = "d-flex align-items-center gap-2",
+            category_chip(item_name, tone = df$tone[[i]], is_archived = archived)
+          )
         } else {
           htmltools::tags$span(
-            class = if (archived) "text-muted text-decoration-line-through" else "fw-medium text-dark",
+            class = if (archived) "text-muted text-decoration-line-through" else "fw-medium text-body",
             item_name
           )
         }
 
+        prog_lbl <- sprintf("%d %s", prog_cnt, if (prog_cnt == 1L) "program" else "programs")
         usage_text <- if (is_act && hist_cnt > 0L) {
-          sprintf("%d programs \u00B7 %d notes/updates", prog_cnt, hist_cnt)
+          sprintf("%s \u00B7 %d %s", prog_lbl, hist_cnt, if (hist_cnt == 1L) "note/update" else "notes/updates")
         } else {
-          sprintf("%d %s", prog_cnt, if (prog_cnt == 1L) "program" else "programs")
+          prog_lbl
         }
 
         archive_btn <- if (archived) {
@@ -174,10 +223,18 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
           "Delete"
         )
 
-        htmltools::tags$tr(
+        cells <- list(
+          if (is_pc) {
+            htmltools::tags$td(
+              htmltools::tags$span(
+                class = paste("apc-code-pill", if (archived) "opacity-50" else ""),
+                df$business_code[[i]]
+              )
+            )
+          },
           htmltools::tags$td(name_cell),
           htmltools::tags$td(
-            if (archived) status_badge("Inactive") else status_badge("Active")
+            if (archived) status_badge("Archived") else status_badge("Active")
           ),
           htmltools::tags$td(class = "apc-tabular text-muted", usage_text),
           htmltools::tags$td(
@@ -198,7 +255,25 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
             )
           )
         )
+
+        htmltools::tags$tr(cells)
       })
+
+      first_header <- if (is_flags) {
+        "Flag Preview"
+      } else if (is_cats) {
+        "Category Preview"
+      } else {
+        "Name"
+      }
+
+      header_cells <- list(
+        if (is_pc) htmltools::tags$th("Code", style = "width: 96px;"),
+        htmltools::tags$th(first_header),
+        htmltools::tags$th("Status"),
+        htmltools::tags$th("Usage"),
+        htmltools::tags$th(class = "text-end", "Actions")
+      )
 
       htmltools::tags$div(
         class = "apc-table-card",
@@ -207,12 +282,7 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
           htmltools::tags$table(
             class = "table apc-table",
             htmltools::tags$thead(
-              htmltools::tags$tr(
-                htmltools::tags$th(if (is_flags) "Flag Preview" else "Name"),
-                htmltools::tags$th("Status"),
-                htmltools::tags$th("Usage"),
-                htmltools::tags$th(class = "text-end", "Actions")
-              )
+              htmltools::tags$tr(header_cells)
             ),
             htmltools::tags$tbody(rows)
           )
@@ -228,11 +298,26 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
     # Add Item Handlers (for all 4 controlled lists)
     handle_add <- function(list_key) {
       name_val <- input[[paste0("add_name_", list_key)]]
-      tone_val <- if (identical(list_key, "flags")) input$add_tone_flags else "slate"
+      tone_val <- if (list_key %in% c("flags", "categories")) {
+        input[[paste0("add_tone_", list_key)]]
+      } else {
+        "slate"
+      }
+      code_val <- if (identical(list_key, "profit_centers")) {
+        input$add_code_profit_centers
+      } else {
+        NULL
+      }
 
       res <- tryCatch({
         with_db(function(con) {
-          db_add_list_item(con, list_key, name = name_val, tone = tone_val)
+          db_add_list_item(
+            con           = con,
+            list_key      = list_key,
+            name          = name_val,
+            tone          = tone_val,
+            business_code = code_val
+          )
         }, db_path = db_path)
       }, error = function(e) e)
 
@@ -242,6 +327,9 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
       }
 
       shiny::updateTextInput(session, paste0("add_name_", list_key), value = "")
+      if (identical(list_key, "profit_centers")) {
+        shiny::updateTextInput(session, "add_code_profit_centers", value = "")
+      }
       rv_lists_ver(rv_lists_ver() + 1L)
       shiny::showNotification("Item added.", type = "message")
     }
@@ -286,7 +374,23 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
 
       if (identical(evt$action, "edit")) {
         rv_modal_target(list(list_key = list_key, id = item_id))
-        is_flags <- identical(list_key, "flags")
+        has_tone <- list_key %in% c("flags", "categories")
+        is_pc    <- identical(list_key, "profit_centers")
+
+        code_input <- if (is_pc) {
+          el <- shiny::textInput(
+            ns("edit_item_code"),
+            label = "Business Code (3 digits) *",
+            value = row$business_code[[1L]],
+            placeholder = "e.g., 101",
+            width = "100%"
+          )
+          htmltools::tagQuery(el)$
+            find("input")$
+            addAttrs(maxlength = "3", inputmode = "numeric", pattern = "[0-9]{3}")$
+            addClass("apc-mono")$
+            allTags()
+        }
 
         shiny::showModal(
           shiny::modalDialog(
@@ -299,20 +403,24 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
               value = row$name[[1L]],
               width = "100%"
             ),
-            if (is_flags) {
-              shiny::selectInput(
-                ns("edit_item_tone"),
-                label = "Badge Tone",
-                choices = FLAG_TONES,
-                selected = row$tone[[1L]],
-                selectize = FALSE,
-                width = "100%"
+            code_input,
+            if (has_tone) {
+              htmltools::tagList(
+                shiny::selectInput(
+                  ns("edit_item_tone"),
+                  label = "Label Color",
+                  choices = BADGE_TONES,
+                  selected = row$tone[[1L]],
+                  selectize = FALSE,
+                  width = "100%"
+                ),
+                shiny::uiOutput(ns("edit_tone_preview"))
               )
             },
             htmltools::tags$p(
               class = "text-muted small mb-0",
               sprintf(
-                "Currently linked to %d %s. Renaming updates all references cleanly.",
+                "Currently assigned to %d %s. Changes update automatically across all programs and historical records.",
                 row$usage_count[[1L]],
                 if (row$usage_count[[1L]] == 1L) "program" else "programs"
               )
@@ -360,11 +468,12 @@ mod_manage_lists_server <- function(id, db_path, rv_programs_ver, rv_lists_ver) 
       res <- tryCatch({
         with_db(function(con) {
           db_update_list_item(
-            con      = con,
-            list_key = tgt$list_key,
-            id       = tgt$id,
-            name     = input$edit_item_name,
-            tone     = if (identical(tgt$list_key, "flags")) input$edit_item_tone else NULL
+            con           = con,
+            list_key      = tgt$list_key,
+            id            = tgt$id,
+            name          = input$edit_item_name,
+            tone          = if (tgt$list_key %in% c("flags", "categories")) input$edit_item_tone else NULL,
+            business_code = if (identical(tgt$list_key, "profit_centers")) input$edit_item_code else NULL
           )
         }, db_path = db_path)
       }, error = function(e) e)

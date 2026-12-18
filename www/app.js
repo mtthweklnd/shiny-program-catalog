@@ -31,7 +31,7 @@
       var inputId = row.dataset.inputId || "programs-row_clicked";
       Shiny.setInputValue(
         inputId,
-        { program_id: row.dataset.programId, nonce: Date.now() },
+        { program_id: parseInt(row.dataset.programId, 10), nonce: Date.now() },
         { priority: "event" }
       );
       return;
@@ -72,7 +72,7 @@
           copyBtn.setAttribute("title", "Copied!");
           setTimeout(function () {
             copyBtn.classList.remove("is-copied");
-            copyBtn.setAttribute("title", "Copy ProgramId");
+            copyBtn.setAttribute("title", "Copy Program ID");
           }, 1500);
         });
       }

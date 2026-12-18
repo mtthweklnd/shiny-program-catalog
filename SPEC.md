@@ -1,6 +1,6 @@
 # Actuarial Program Catalog — Prototype Specification
 
-**Status:** Draft v1.0 (Aligned via Design Discovery)  
+**Status:** Draft v1.0 (Aligned in Design Discovery)  
 **Target Stack:** R 4.6.1 · Shiny (`1.14.0`) · `bslib` (`0.12.0`, Bootstrap 5) · `sass` (`0.4.10`) · SQLite (`DBI` + `RSQLite`)  
 **Workspace:** `shiny-program-catalog/`  
 
@@ -12,15 +12,15 @@ The **Actuarial Program Catalog** is a bare-bones, clean Shiny application proto
 
 ### Core Objectives
 1. **Current & Historical Status Updates:** Maintain a dated actuarial narrative update log per program, surfacing the newest update as current while preserving historical context.
-2. **Separated Program Knowledge:** Keep persistent, targeted program knowledge (Markdown notes) strictly separate from dated status updates.
-3. **Controlled Filtering, Search & Sorting:** Search, filter, and sort programs across controlled flags, categories, and program attributes.
-4. **Reference Data Administration:** Provide a dedicated interface to manage controlled lists (Flags, Categories, Profit Centers, and Managing Actuaries) without breaking existing program links.
+2. **Separated Program Knowledge:** Keep ongoing program notes (Markdown) separate from dated status updates.
+3. **Filtering, Search & Sorting:** Search, filter, and sort programs by flags, categories, and program details.
+4. **List Management:** Provide a dedicated tab to manage Flags, Categories, Profit Centers, and Assigned Actuaries without breaking existing program links.
 5. **Clean Corporate Presentation:** Use native `bslib` (Bootstrap 5) components with restrained custom SCSS refinements and zero additional R package installs.
 
 ### Non-Goals (Explicitly Deferred)
 - Downstream export buttons (CSV/JSON) and downstream SQL views (normalized SQLite tables only for this prototype).
 - Enterprise authentication, SSO, or role-based access control (replaced by a lightweight "Acting as" actuary selector for attribution).
-- Hard-deletion of programs (programs are soft-deactivated to `Inactive` only).
+- Permanent deletion of programs (programs are marked `Inactive` instead so historical runs and records stay intact).
 - Automatic audit-log entries on attribute/flag edits (status update history is an explicit actuarial narrative log with optional health transitions).
 - Dark mode toggle (crisp corporate light theme only).
 
@@ -368,13 +368,13 @@ Right-aligned Bootstrap 5 offcanvas drawer (`width: min(55vw, 820px)` on desktop
 - **Edit Mode:** Replaces preview with a full-width Markdown `<textarea>` (with subtle syntax hint: `Supports Markdown: headings, lists, **bold**, links`), attribution caption (`Saving as <Acting as Actuary>`), and explicit **`Save Notes`** / **`Cancel`** buttons.
 
 ##### Tab 3: `Program Attributes`
-- **Read-Only Metadata:** `ProgramId` displayed in a disabled/static monospace field with helper text (`Auto-generated immutable identifier`).
+- **Read-Only Program ID:** Program ID shown in a locked field with helper text (`Assigned automatically when created; cannot be edited`).
 - **Editable Controlled Fields:**
   - `Program Name` (text input, required)
   - `Profit Center` (single-select)
   - `Managing Actuary` (single-select)
   - `Category` (single-select)
-  - `Status` (`Active` / `Inactive` — soft-deactivate with inline note when switching to `Inactive`)
+  - `Status` (`Active` / `Inactive` — inline note explaining that `Inactive` programs are hidden from active views while keeping history)
   - `Program Health` (`High` / `Medium` / `Low`)
   - `Flags` (multi-select)
 - **Archived Reference Preservation:** If a program currently references an archived Profit Center, Actuary, Category, or Flag, that value remains present in that program's dropdown labeled `<Name> (Archived)` so saving unrelated changes never silently drops existing assignments.
@@ -387,15 +387,15 @@ Right-aligned Bootstrap 5 offcanvas drawer (`width: min(55vw, 820px)` on desktop
 Central administrative workspace for controlled lists. Uses clean sub-navigation (`Flags`, `Categories`, `Profit Centers`, `Managing Actuaries`).
 
 #### Behavior Across All 4 Lists
-- **Add New Item:** Inline header form with Name input (plus **Badge Tone** selector for `Flags` with live pill preview) and explicit **`Add`** button. Enforces non-empty, case-insensitive uniqueness (`COLLATE NOCASE`).
+- **Add New Item:** Inline header form with Name input (plus **Label Color** dropdown for `Flags` and `Categories` with a live preview) and explicit **`Add`** button. Enforces non-empty, case-insensitive uniqueness (`COLLATE NOCASE`).
 - **List Table Columns:**
   - `Name` (for `Flags`, displays live styled pill preview)
   - `Status` (`Active` or muted `Archived` badge)
   - `Programs` (live count of programs referencing this item; for `Managing Actuaries`, also tracks historical authorship count in status updates / knowledge notes)
   - `Actions`:
-    - **Edit / Rename:** Opens inline editor or compact modal to update `name` (and `tone` for Flags) with explicit **Save**. Because programs link by integer `id`, renames and color updates propagate cleanly everywhere.
+    - **Edit / Rename:** Opens inline editor or compact modal to update `name` (and `tone` for Flags) with explicit **Save**. Renaming or recoloring an item updates it automatically across all existing programs and history.
     - **Archive / Restore:**
-      - *Archive* sets `is_archived = 1`. Archived items remain intact on existing programs and historical records, remain filterable if referenced, and are hidden from new program pickers (and from the navbar "Acting as" switcher if an Actuary).
+      - *Archive* sets `is_archived = 1`. Archived items remain intact on existing programs and historical records, remain filterable if referenced, and are hidden from dropdowns when creating or editing programs (and from the navbar "Acting as" switcher if an Actuary).
       - *Restore* sets `is_archived = 0`.
     - **Delete (Hard-Delete Guardrail):**
       - Enabled **only when total references == 0** (0 programs reference it; and for Actuaries, 0 `status_updates` or `program_knowledge` authorship records).
@@ -519,6 +519,6 @@ The prototype is complete when all of the following are verified end-to-end:
    - Markdown notes render safely (HTML/script tags escaped), live on their own tab, save explicitly with timestamp and "Acting as" author attribution, and never mix into the status update timeline.
 7. **Manage Lists Safety:**
    - Adding, renaming/recoloring, archiving, and restoring work across Flags, Categories, Profit Centers, and Managing Actuaries.
-   - Renaming a list item propagates immediately to linked programs via foreign key ID.
-   - Archiving hides the item from new pickers while preserving it on existing programs.
-   - Hard-delete is permitted **only** when usage count is 0 and blocked otherwise.
+   - Renaming a list item updates it immediately across all linked programs.
+   - Archiving hides the item from new dropdowns while keeping it on existing programs.
+   - Permanent deletion is allowed **only** when an item is unused (usage count is 0) and blocked otherwise.

@@ -1,19 +1,28 @@
 # R/db.R
-# SQLite schema initialization, connection helpers, and parameterized CRUD operations.
+# SQLite schema initialization, automatic migration, connection helpers, and parameterized CRUD operations.
 
 DB_PATH <- file.path("data", "programs.sqlite")
 
 STATUS_LEVELS <- c("Active", "Inactive")
 HEALTH_LEVELS <- c("High", "Medium", "Low")
-FLAG_TONES <- c(
-  "Slate"  = "slate",
-  "Navy"   = "navy",
-  "Teal"   = "teal",
-  "Amber"  = "amber",
-  "Rose"   = "rose",
-  "Indigo" = "indigo",
-  "Sage"   = "sage"
+
+BADGE_TONES <- c(
+  "Slate"   = "slate",
+  "Navy"    = "navy",
+  "Sky"     = "sky",
+  "Cyan"    = "cyan",
+  "Teal"    = "teal",
+  "Emerald" = "emerald",
+  "Sage"    = "sage",
+  "Amber"   = "amber",
+  "Coral"   = "coral",
+  "Crimson" = "crimson",
+  "Rose"    = "rose",
+  "Plum"    = "plum",
+  "Violet"  = "violet",
+  "Indigo"  = "indigo"
 )
+FLAG_TONES <- BADGE_TONES
 
 LIST_TABLES <- c(
   flags          = "flags",
@@ -22,15 +31,40 @@ LIST_TABLES <- c(
   actuaries      = "actuaries"
 )
 
+# Null-coalescing operator fallback for older utility patterns (R 4.4+ has %||%, keep explicit guard)
+`%||%` <- function(x, y) {
+  if (is.null(x) || length(x) == 0L) y else x
+}
+
 now_utc <- function() {
   format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 }
 
+tone_check_sql <- function() {
+  paste(sprintf("'%s'", unname(BADGE_TONES)), collapse = ", ")
+}
+
 validate_list_key <- function(list_key) {
   if (!is.character(list_key) || length(list_key) != 1L || !(list_key %in% names(LIST_TABLES))) {
-    stop("Invalid controlled list key: ", as.character(list_key), call. = FALSE)
+    stop("Invalid list selection.", call. = FALSE)
   }
   unname(LIST_TABLES[[list_key]])
+}
+
+validate_business_code <- function(business_code) {
+  clean_code <- stringr::str_trim(as.character(business_code %||% ""))
+  if (!grepl("^[0-9]{3}$", clean_code)) {
+    stop("Business Code must be exactly 3 digits (e.g., 101).", call. = FALSE)
+  }
+  clean_code
+}
+
+parse_program_id <- function(program_id) {
+  pid <- suppressWarnings(as.integer(program_id))
+  if (length(pid) != 1L || is.na(pid) || pid < 1L) {
+    return(NA_integer_)
+  }
+  pid
 }
 
 db_connect <- function(db_path = DB_PATH) {
@@ -51,16 +85,429 @@ with_db <- function(fn, db_path = DB_PATH) {
   fn(con)
 }
 
+# ---------------------------------------------------------------------------
+# Schema Initialization & Idempotent In-Place Migration
+# ---------------------------------------------------------------------------
+
+db_table_exists <- function(con, table_name) {
+  res <- DBI::dbGetQuery(
+    con,
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    params = list(table_name)
+  )
+  nrow(res) > 0L
+}
+
+db_needs_migration <- function(con) {
+  if (!db_table_exists(con, "programs")) {
+    return(FALSE)
+  }
+
+  pc_cols <- DBI::dbGetQuery(con, "PRAGMA table_info(profit_centers)")$name
+  if (!("business_code" %in% pc_cols)) {
+    return(TRUE)
+  }
+
+  cat_cols <- DBI::dbGetQuery(con, "PRAGMA table_info(categories)")$name
+  if (!("tone" %in% cat_cols)) {
+    return(TRUE)
+  }
+
+  prog_info <- DBI::dbGetQuery(con, "PRAGMA table_info(programs)")
+  pid_type <- toupper(prog_info$type[prog_info$name == "program_id"])
+  if (length(pid_type) != 1L || pid_type != "INTEGER") {
+    return(TRUE)
+  }
+  if (!("assigned_actuary_id" %in% prog_info$name)) {
+    return(TRUE)
+  }
+
+  flags_ddl <- DBI::dbGetQuery(
+    con,
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'flags'"
+  )$sql
+  if (length(flags_ddl) == 0L || !grepl("'violet'", flags_ddl[[1L]], fixed = TRUE)) {
+    return(TRUE)
+  }
+
+  FALSE
+}
+
+db_migrate_schema <- function(con) {
+  tones_sql <- tone_check_sql()
+
+  DBI::dbExecute(con, "PRAGMA foreign_keys = OFF;")
+  on.exit(DBI::dbExecute(con, "PRAGMA foreign_keys = ON;"), add = TRUE)
+
+  DBI::dbWithTransaction(con, {
+    # 1. Rebuild profit_centers with unique 3-digit business_code -------------
+    pc_cols <- DBI::dbGetQuery(con, "PRAGMA table_info(profit_centers)")$name
+    has_code <- "business_code" %in% pc_cols
+
+    pc_old <- DBI::dbGetQuery(
+      con,
+      if (has_code) {
+        "SELECT id, name, business_code, is_archived, sort_order, created_at, updated_at
+         FROM profit_centers ORDER BY id ASC"
+      } else {
+        "SELECT id, name, is_archived, sort_order, created_at, updated_at
+         FROM profit_centers ORDER BY id ASC"
+      }
+    )
+
+    seeded_pc_codes <- c(
+      "commercial property"  = "101",
+      "casualty & specialty" = "201",
+      "public sector"        = "301",
+      "excess & surplus"     = "401"
+    )
+
+    DBI::dbExecute(
+      con,
+      "CREATE TABLE profit_centers_new (
+         id            INTEGER PRIMARY KEY AUTOINCREMENT,
+         name          TEXT NOT NULL COLLATE NOCASE UNIQUE,
+         business_code TEXT NOT NULL UNIQUE
+                       CHECK (length(business_code) = 3 AND business_code NOT GLOB '*[^0-9]*'),
+         is_archived   INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+         sort_order    INTEGER NOT NULL DEFAULT 0,
+         created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+         updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+       );"
+    )
+
+    used_codes <- character()
+    next_fallback <- 501L
+    if (nrow(pc_old) > 0L) {
+      for (i in seq_len(nrow(pc_old))) {
+        code_val <- if (has_code && grepl("^[0-9]{3}$", as.character(pc_old$business_code[[i]] %||% ""))) {
+          as.character(pc_old$business_code[[i]])
+        } else {
+          nm_low <- tolower(stringr::str_squish(pc_old$name[[i]]))
+          if (nm_low %in% names(seeded_pc_codes) && !(seeded_pc_codes[[nm_low]] %in% used_codes)) {
+            unname(seeded_pc_codes[[nm_low]])
+          } else {
+            while (sprintf("%03d", next_fallback) %in% used_codes) {
+              next_fallback <- next_fallback + 1L
+            }
+            val <- sprintf("%03d", next_fallback)
+            next_fallback <- next_fallback + 1L
+            val
+          }
+        }
+        used_codes <- c(used_codes, code_val)
+
+        DBI::dbExecute(
+          con,
+          "INSERT INTO profit_centers_new (id, name, business_code, is_archived, sort_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)",
+          params = list(
+            as.integer(pc_old$id[[i]]),
+            pc_old$name[[i]],
+            code_val,
+            as.integer(pc_old$is_archived[[i]]),
+            as.integer(pc_old$sort_order[[i]]),
+            pc_old$created_at[[i]],
+            pc_old$updated_at[[i]]
+          )
+        )
+      }
+    }
+
+    DBI::dbExecute(con, "DROP TABLE profit_centers;")
+    DBI::dbExecute(con, "ALTER TABLE profit_centers_new RENAME TO profit_centers;")
+
+    # 2. Rebuild categories with 14-tone support ------------------------------
+    cat_cols <- DBI::dbGetQuery(con, "PRAGMA table_info(categories)")$name
+    has_cat_tone <- "tone" %in% cat_cols
+
+    cat_old <- DBI::dbGetQuery(
+      con,
+      if (has_cat_tone) {
+        "SELECT id, name, tone, is_archived, sort_order, created_at, updated_at
+         FROM categories ORDER BY id ASC"
+      } else {
+        "SELECT id, name, is_archived, sort_order, created_at, updated_at
+         FROM categories ORDER BY id ASC"
+      }
+    )
+
+    seeded_cat_tones <- c(
+      "cat"                = "crimson",
+      "niche"              = "violet",
+      "public entity"      = "sky",
+      "specialty casualty" = "indigo",
+      "workers comp"       = "emerald"
+    )
+
+    DBI::dbExecute(
+      con,
+      glue::glue("
+        CREATE TABLE categories_new (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          name        TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          tone        TEXT NOT NULL DEFAULT 'slate' CHECK (tone IN ({tones_sql})),
+          is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+          sort_order  INTEGER NOT NULL DEFAULT 0,
+          created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+          updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        );
+      ")
+    )
+
+    if (nrow(cat_old) > 0L) {
+      for (i in seq_len(nrow(cat_old))) {
+        tone_val <- if (has_cat_tone && (cat_old$tone[[i]] %in% unname(BADGE_TONES))) {
+          cat_old$tone[[i]]
+        } else {
+          nm_low <- tolower(stringr::str_squish(cat_old$name[[i]]))
+          if (nm_low %in% names(seeded_cat_tones)) unname(seeded_cat_tones[[nm_low]]) else "slate"
+        }
+
+        DBI::dbExecute(
+          con,
+          "INSERT INTO categories_new (id, name, tone, is_archived, sort_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)",
+          params = list(
+            as.integer(cat_old$id[[i]]),
+            cat_old$name[[i]],
+            tone_val,
+            as.integer(cat_old$is_archived[[i]]),
+            as.integer(cat_old$sort_order[[i]]),
+            cat_old$created_at[[i]],
+            cat_old$updated_at[[i]]
+          )
+        )
+      }
+    }
+
+    DBI::dbExecute(con, "DROP TABLE categories;")
+    DBI::dbExecute(con, "ALTER TABLE categories_new RENAME TO categories;")
+
+    # 3. Rebuild flags with expanded 14-tone CHECK constraint -----------------
+    DBI::dbExecute(
+      con,
+      glue::glue("
+        CREATE TABLE flags_new (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          name        TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          tone        TEXT NOT NULL DEFAULT 'slate' CHECK (tone IN ({tones_sql})),
+          is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+          sort_order  INTEGER NOT NULL DEFAULT 0,
+          created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+          updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        );
+      ")
+    )
+    DBI::dbExecute(
+      con,
+      "INSERT INTO flags_new (id, name, tone, is_archived, sort_order, created_at, updated_at)
+       SELECT id, name, tone, is_archived, sort_order, created_at, updated_at FROM flags;"
+    )
+    DBI::dbExecute(con, "DROP TABLE flags;")
+    DBI::dbExecute(con, "ALTER TABLE flags_new RENAME TO flags;")
+
+    # 4. Rebuild programs (INTEGER AUTOINCREMENT program_id + assigned_actuary_id)
+    prog_info <- DBI::dbGetQuery(con, "PRAGMA table_info(programs)")
+    act_col <- if ("assigned_actuary_id" %in% prog_info$name) "assigned_actuary_id" else "managing_actuary_id"
+    was_int <- identical(toupper(prog_info$type[prog_info$name == "program_id"]), "INTEGER")
+
+    prog_old <- DBI::dbGetQuery(
+      con,
+      glue::glue("
+        SELECT program_id, name, profit_center_id, {act_col} AS actuary_id,
+               category_id, status, program_health, created_at, updated_at
+        FROM programs
+        ORDER BY rowid ASC
+      ")
+    )
+
+    DBI::dbExecute(
+      con,
+      "CREATE TABLE programs_new (
+         program_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+         name                TEXT NOT NULL,
+         profit_center_id    INTEGER NOT NULL REFERENCES profit_centers(id) ON DELETE RESTRICT,
+         assigned_actuary_id INTEGER NOT NULL REFERENCES actuaries(id) ON DELETE RESTRICT,
+         category_id         INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
+         status              TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
+         program_health      TEXT NOT NULL DEFAULT 'High' CHECK (program_health IN ('High', 'Medium', 'Low')),
+         created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+         updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+       );"
+    )
+
+    DBI::dbExecute(
+      con,
+      "CREATE TEMP TABLE _mig_program_id_map (
+         old_id TEXT PRIMARY KEY,
+         new_id INTEGER NOT NULL
+       );"
+    )
+
+    if (nrow(prog_old) > 0L) {
+      for (i in seq_len(nrow(prog_old))) {
+        old_pid <- as.character(prog_old$program_id[[i]])
+        if (was_int) {
+          new_pid <- as.integer(prog_old$program_id[[i]])
+          DBI::dbExecute(
+            con,
+            "INSERT INTO programs_new (
+               program_id, name, profit_center_id, assigned_actuary_id, category_id,
+               status, program_health, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params = list(
+              new_pid,
+              prog_old$name[[i]],
+              as.integer(prog_old$profit_center_id[[i]]),
+              as.integer(prog_old$actuary_id[[i]]),
+              as.integer(prog_old$category_id[[i]]),
+              prog_old$status[[i]],
+              prog_old$program_health[[i]],
+              prog_old$created_at[[i]],
+              prog_old$updated_at[[i]]
+            )
+          )
+        } else {
+          DBI::dbExecute(
+            con,
+            "INSERT INTO programs_new (
+               name, profit_center_id, assigned_actuary_id, category_id,
+               status, program_health, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            params = list(
+              prog_old$name[[i]],
+              as.integer(prog_old$profit_center_id[[i]]),
+              as.integer(prog_old$actuary_id[[i]]),
+              as.integer(prog_old$category_id[[i]]),
+              prog_old$status[[i]],
+              prog_old$program_health[[i]],
+              prog_old$created_at[[i]],
+              prog_old$updated_at[[i]]
+            )
+          )
+          new_pid <- as.integer(DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[[1L]])
+        }
+
+        DBI::dbExecute(
+          con,
+          "INSERT INTO _mig_program_id_map (old_id, new_id) VALUES (?, ?)",
+          params = list(old_pid, new_pid)
+        )
+      }
+    }
+
+    # 5. Rebuild dependent tables with INTEGER program_id ---------------------
+    DBI::dbExecute(
+      con,
+      "CREATE TABLE program_flags_new (
+         program_id INTEGER NOT NULL REFERENCES programs(program_id) ON DELETE RESTRICT,
+         flag_id    INTEGER NOT NULL REFERENCES flags(id) ON DELETE RESTRICT,
+         PRIMARY KEY (program_id, flag_id)
+       );"
+    )
+    DBI::dbExecute(
+      con,
+      "INSERT INTO program_flags_new (program_id, flag_id)
+       SELECT m.new_id, pf.flag_id
+       FROM program_flags pf
+       JOIN _mig_program_id_map m ON CAST(pf.program_id AS TEXT) = m.old_id;"
+    )
+
+    DBI::dbExecute(
+      con,
+      "CREATE TABLE status_updates_new (
+         id            INTEGER PRIMARY KEY AUTOINCREMENT,
+         program_id    INTEGER NOT NULL REFERENCES programs(program_id) ON DELETE RESTRICT,
+         author_id     INTEGER NOT NULL REFERENCES actuaries(id) ON DELETE RESTRICT,
+         body          TEXT NOT NULL,
+         health_before TEXT CHECK (health_before IS NULL OR health_before IN ('High', 'Medium', 'Low')),
+         health_after  TEXT CHECK (health_after IS NULL OR health_after IN ('High', 'Medium', 'Low')),
+         created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+         edited_at     TEXT
+       );"
+    )
+    DBI::dbExecute(
+      con,
+      "INSERT INTO status_updates_new (
+         id, program_id, author_id, body, health_before, health_after, created_at, edited_at
+       )
+       SELECT su.id, m.new_id, su.author_id, su.body, su.health_before, su.health_after, su.created_at, su.edited_at
+       FROM status_updates su
+       JOIN _mig_program_id_map m ON CAST(su.program_id AS TEXT) = m.old_id;"
+    )
+
+    DBI::dbExecute(
+      con,
+      "CREATE TABLE program_knowledge_new (
+         program_id    INTEGER PRIMARY KEY REFERENCES programs(program_id) ON DELETE RESTRICT,
+         content_md    TEXT NOT NULL DEFAULT '',
+         updated_at    TEXT,
+         updated_by_id INTEGER REFERENCES actuaries(id) ON DELETE RESTRICT
+       );"
+    )
+    DBI::dbExecute(
+      con,
+      "INSERT INTO program_knowledge_new (program_id, content_md, updated_at, updated_by_id)
+       SELECT m.new_id, pk.content_md, pk.updated_at, pk.updated_by_id
+       FROM program_knowledge pk
+       JOIN _mig_program_id_map m ON CAST(pk.program_id AS TEXT) = m.old_id;"
+    )
+
+    DBI::dbExecute(con, "DROP TABLE program_flags;")
+    DBI::dbExecute(con, "DROP TABLE status_updates;")
+    DBI::dbExecute(con, "DROP TABLE program_knowledge;")
+    DBI::dbExecute(con, "DROP TABLE programs;")
+    DBI::dbExecute(con, "DROP TABLE _mig_program_id_map;")
+
+    DBI::dbExecute(con, "ALTER TABLE programs_new RENAME TO programs;")
+    DBI::dbExecute(con, "ALTER TABLE program_flags_new RENAME TO program_flags;")
+    DBI::dbExecute(con, "ALTER TABLE status_updates_new RENAME TO status_updates;")
+    DBI::dbExecute(con, "ALTER TABLE program_knowledge_new RENAME TO program_knowledge;")
+
+    DBI::dbExecute(
+      con,
+      "CREATE TRIGGER IF NOT EXISTS trg_programs_immutable_id
+       BEFORE UPDATE OF program_id ON programs
+       WHEN NEW.program_id != OLD.program_id
+       BEGIN
+         SELECT RAISE(ABORT, 'program_id is immutable and cannot be modified');
+       END;"
+    )
+    DBI::dbExecute(
+      con,
+      "CREATE INDEX IF NOT EXISTS idx_status_updates_program_latest
+         ON status_updates (program_id, created_at DESC, id DESC);"
+    )
+  })
+
+  DBI::dbExecute(con, "PRAGMA foreign_keys = ON;")
+  fk_violations <- DBI::dbGetQuery(con, "PRAGMA foreign_key_check;")
+  if (nrow(fk_violations) > 0L) {
+    stop("Schema migration failed foreign key integrity check.", call. = FALSE)
+  }
+
+  invisible(TRUE)
+}
+
 db_init <- function(db_path = DB_PATH) {
   with_db(function(con) {
+    if (db_needs_migration(con)) {
+      db_migrate_schema(con)
+    }
+
+    tones_sql <- tone_check_sql()
+
     statements <- c(
       "CREATE TABLE IF NOT EXISTS profit_centers (
-         id          INTEGER PRIMARY KEY AUTOINCREMENT,
-         name        TEXT NOT NULL COLLATE NOCASE UNIQUE,
-         is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
-         sort_order  INTEGER NOT NULL DEFAULT 0,
-         created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-         updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+         id            INTEGER PRIMARY KEY AUTOINCREMENT,
+         name          TEXT NOT NULL COLLATE NOCASE UNIQUE,
+         business_code TEXT NOT NULL UNIQUE
+                       CHECK (length(business_code) = 3 AND business_code NOT GLOB '*[^0-9]*'),
+         is_archived   INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+         sort_order    INTEGER NOT NULL DEFAULT 0,
+         created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+         updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
        );",
 
       "CREATE TABLE IF NOT EXISTS actuaries (
@@ -72,40 +519,35 @@ db_init <- function(db_path = DB_PATH) {
          updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
        );",
 
-      "CREATE TABLE IF NOT EXISTS categories (
-         id          INTEGER PRIMARY KEY AUTOINCREMENT,
-         name        TEXT NOT NULL COLLATE NOCASE UNIQUE,
-         is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
-         sort_order  INTEGER NOT NULL DEFAULT 0,
-         created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-         updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-       );",
+      glue::glue("
+        CREATE TABLE IF NOT EXISTS categories (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          name        TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          tone        TEXT NOT NULL DEFAULT 'slate' CHECK (tone IN ({tones_sql})),
+          is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+          sort_order  INTEGER NOT NULL DEFAULT 0,
+          created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+          updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        );
+      "),
 
-      "CREATE TABLE IF NOT EXISTS flags (
-         id          INTEGER PRIMARY KEY AUTOINCREMENT,
-         name        TEXT NOT NULL COLLATE NOCASE UNIQUE,
-         tone        TEXT NOT NULL DEFAULT 'slate'
-                     CHECK (tone IN ('slate', 'navy', 'teal', 'amber', 'rose', 'indigo', 'sage')),
-         is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
-         sort_order  INTEGER NOT NULL DEFAULT 0,
-         created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-         updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-       );",
+      glue::glue("
+        CREATE TABLE IF NOT EXISTS flags (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          name        TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          tone        TEXT NOT NULL DEFAULT 'slate' CHECK (tone IN ({tones_sql})),
+          is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+          sort_order  INTEGER NOT NULL DEFAULT 0,
+          created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+          updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        );
+      "),
 
       "CREATE TABLE IF NOT EXISTS programs (
-         program_id          TEXT PRIMARY KEY DEFAULT (
-           lower(
-             hex(randomblob(4)) || '-' ||
-             hex(randomblob(2)) || '-4' ||
-             substr(hex(randomblob(2)), 2) || '-' ||
-             substr('89ab', abs(random()) % 4 + 1, 1) ||
-             substr(hex(randomblob(2)), 2) || '-' ||
-             hex(randomblob(6))
-           )
-         ),
+         program_id          INTEGER PRIMARY KEY AUTOINCREMENT,
          name                TEXT NOT NULL,
          profit_center_id    INTEGER NOT NULL REFERENCES profit_centers(id) ON DELETE RESTRICT,
-         managing_actuary_id INTEGER NOT NULL REFERENCES actuaries(id) ON DELETE RESTRICT,
+         assigned_actuary_id INTEGER NOT NULL REFERENCES actuaries(id) ON DELETE RESTRICT,
          category_id         INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
          status              TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
          program_health      TEXT NOT NULL DEFAULT 'High' CHECK (program_health IN ('High', 'Medium', 'Low')),
@@ -121,14 +563,14 @@ db_init <- function(db_path = DB_PATH) {
        END;",
 
       "CREATE TABLE IF NOT EXISTS program_flags (
-         program_id TEXT NOT NULL REFERENCES programs(program_id) ON DELETE RESTRICT,
+         program_id INTEGER NOT NULL REFERENCES programs(program_id) ON DELETE RESTRICT,
          flag_id    INTEGER NOT NULL REFERENCES flags(id) ON DELETE RESTRICT,
          PRIMARY KEY (program_id, flag_id)
        );",
 
       "CREATE TABLE IF NOT EXISTS status_updates (
          id            INTEGER PRIMARY KEY AUTOINCREMENT,
-         program_id    TEXT NOT NULL REFERENCES programs(program_id) ON DELETE RESTRICT,
+         program_id    INTEGER NOT NULL REFERENCES programs(program_id) ON DELETE RESTRICT,
          author_id     INTEGER NOT NULL REFERENCES actuaries(id) ON DELETE RESTRICT,
          body          TEXT NOT NULL,
          health_before TEXT CHECK (health_before IS NULL OR health_before IN ('High', 'Medium', 'Low')),
@@ -141,7 +583,7 @@ db_init <- function(db_path = DB_PATH) {
          ON status_updates (program_id, created_at DESC, id DESC);",
 
       "CREATE TABLE IF NOT EXISTS program_knowledge (
-         program_id    TEXT PRIMARY KEY REFERENCES programs(program_id) ON DELETE RESTRICT,
+         program_id    INTEGER PRIMARY KEY REFERENCES programs(program_id) ON DELETE RESTRICT,
          content_md    TEXT NOT NULL DEFAULT '',
          updated_at    TEXT,
          updated_by_id INTEGER REFERENCES actuaries(id) ON DELETE RESTRICT
@@ -179,7 +621,7 @@ db_get_list <- function(con, list_key, include_archived = TRUE) {
       ORDER BY t.is_archived ASC, t.sort_order ASC, t.name COLLATE NOCASE ASC
     "),
     categories = glue::glue("
-      SELECT t.id, t.name, t.is_archived, t.sort_order,
+      SELECT t.id, t.name, t.tone, t.is_archived, t.sort_order,
              COALESCE(u.cnt, 0) AS usage_count,
              0 AS history_count,
              COALESCE(u.cnt, 0) AS total_refs
@@ -191,7 +633,7 @@ db_get_list <- function(con, list_key, include_archived = TRUE) {
       ORDER BY t.is_archived ASC, t.sort_order ASC, t.name COLLATE NOCASE ASC
     "),
     profit_centers = glue::glue("
-      SELECT t.id, t.name, t.is_archived, t.sort_order,
+      SELECT t.id, t.name, t.business_code, t.is_archived, t.sort_order,
              COALESCE(u.cnt, 0) AS usage_count,
              0 AS history_count,
              COALESCE(u.cnt, 0) AS total_refs
@@ -200,7 +642,7 @@ db_get_list <- function(con, list_key, include_archived = TRUE) {
         SELECT profit_center_id, COUNT(*) AS cnt FROM programs GROUP BY profit_center_id
       ) u ON u.profit_center_id = t.id
       {where_clause}
-      ORDER BY t.is_archived ASC, t.sort_order ASC, t.name COLLATE NOCASE ASC
+      ORDER BY t.is_archived ASC, t.sort_order ASC, t.business_code ASC, t.name COLLATE NOCASE ASC
     "),
     actuaries = glue::glue("
       SELECT t.id, t.name, t.is_archived, t.sort_order,
@@ -209,8 +651,8 @@ db_get_list <- function(con, list_key, include_archived = TRUE) {
              (COALESCE(p.cnt, 0) + COALESCE(su.cnt, 0) + COALESCE(pk.cnt, 0)) AS total_refs
       FROM actuaries t
       LEFT JOIN (
-        SELECT managing_actuary_id, COUNT(*) AS cnt FROM programs GROUP BY managing_actuary_id
-      ) p ON p.managing_actuary_id = t.id
+        SELECT assigned_actuary_id, COUNT(*) AS cnt FROM programs GROUP BY assigned_actuary_id
+      ) p ON p.assigned_actuary_id = t.id
       LEFT JOIN (
         SELECT author_id, COUNT(*) AS cnt FROM status_updates GROUP BY author_id
       ) su ON su.author_id = t.id
@@ -235,7 +677,7 @@ db_get_all_lists <- function(con, include_archived = TRUE) {
   )
 }
 
-db_add_list_item <- function(con, list_key, name, tone = "slate") {
+db_add_list_item <- function(con, list_key, name, tone = "slate", business_code = NULL) {
   tbl <- validate_list_key(list_key)
   clean_name <- stringr::str_squish(as.character(name %||% ""))
   if (!nzchar(clean_name)) {
@@ -258,15 +700,30 @@ db_add_list_item <- function(con, list_key, name, tone = "slate") {
 
   ts <- now_utc()
 
-  if (tbl == "flags") {
+  if (tbl %in% c("flags", "categories")) {
     clean_tone <- as.character(tone %||% "slate")
-    if (!(clean_tone %in% unname(FLAG_TONES))) {
-      stop("Invalid flag badge tone.", call. = FALSE)
+    if (!(clean_tone %in% unname(BADGE_TONES))) {
+      stop("Invalid label color.", call. = FALSE)
     }
     DBI::dbExecute(
       con,
-      "INSERT INTO flags (name, tone, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      glue::glue("INSERT INTO {tbl} (name, tone, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"),
       params = list(clean_name, clean_tone, next_order, ts, ts)
+    )
+  } else if (tbl == "profit_centers") {
+    clean_code <- validate_business_code(business_code)
+    dup_code <- DBI::dbGetQuery(
+      con,
+      "SELECT id FROM profit_centers WHERE business_code = ? LIMIT 1",
+      params = list(clean_code)
+    )
+    if (nrow(dup_code) > 0L) {
+      stop(sprintf("Business Code '%s' is already assigned to another profit center.", clean_code), call. = FALSE)
+    }
+    DBI::dbExecute(
+      con,
+      "INSERT INTO profit_centers (name, business_code, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      params = list(clean_name, clean_code, next_order, ts, ts)
     )
   } else {
     DBI::dbExecute(
@@ -276,10 +733,10 @@ db_add_list_item <- function(con, list_key, name, tone = "slate") {
     )
   }
 
-  DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[[1L]]
+  as.integer(DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[[1L]])
 }
 
-db_update_list_item <- function(con, list_key, id, name, tone = NULL) {
+db_update_list_item <- function(con, list_key, id, name, tone = NULL, business_code = NULL) {
   tbl <- validate_list_key(list_key)
   item_id <- as.integer(id)
   clean_name <- stringr::str_squish(as.character(name %||% ""))
@@ -297,15 +754,30 @@ db_update_list_item <- function(con, list_key, id, name, tone = NULL) {
   }
 
   ts <- now_utc()
-  if (tbl == "flags") {
+  if (tbl %in% c("flags", "categories")) {
     clean_tone <- as.character(tone %||% "slate")
-    if (!(clean_tone %in% unname(FLAG_TONES))) {
-      stop("Invalid flag badge tone.", call. = FALSE)
+    if (!(clean_tone %in% unname(BADGE_TONES))) {
+      stop("Invalid label color.", call. = FALSE)
     }
     DBI::dbExecute(
       con,
-      "UPDATE flags SET name = ?, tone = ?, updated_at = ? WHERE id = ?",
+      glue::glue("UPDATE {tbl} SET name = ?, tone = ?, updated_at = ? WHERE id = ?"),
       params = list(clean_name, clean_tone, ts, item_id)
+    )
+  } else if (tbl == "profit_centers") {
+    clean_code <- validate_business_code(business_code)
+    dup_code <- DBI::dbGetQuery(
+      con,
+      "SELECT id FROM profit_centers WHERE business_code = ? AND id != ? LIMIT 1",
+      params = list(clean_code, item_id)
+    )
+    if (nrow(dup_code) > 0L) {
+      stop(sprintf("Business Code '%s' is already assigned to another profit center.", clean_code), call. = FALSE)
+    }
+    DBI::dbExecute(
+      con,
+      "UPDATE profit_centers SET name = ?, business_code = ?, updated_at = ? WHERE id = ?",
+      params = list(clean_name, clean_code, ts, item_id)
     )
   } else {
     DBI::dbExecute(
@@ -353,7 +825,7 @@ db_delete_list_item <- function(con, list_key, id) {
   }
   if (row$total_refs[[1L]] > 0L) {
     stop(
-      "Cannot delete an item that is referenced by existing programs or update history. Archive it instead.",
+      "Cannot delete an item that is used by existing programs or update history. Archive it instead.",
       call. = FALSE
     )
   }
@@ -395,10 +867,12 @@ db_get_programs_overview <- function(con) {
        p.name,
        p.profit_center_id,
        pc.name AS profit_center_name,
-       p.managing_actuary_id,
-       act.name AS managing_actuary_name,
+       pc.business_code AS profit_center_code,
+       p.assigned_actuary_id,
+       act.name AS assigned_actuary_name,
        p.category_id,
        cat.name AS category_name,
+       cat.tone AS category_tone,
        p.status,
        p.program_health,
        p.created_at,
@@ -413,7 +887,7 @@ db_get_programs_overview <- function(con) {
        COALESCE(pk.content_md, '') AS knowledge_md
      FROM programs p
      JOIN profit_centers pc ON pc.id = p.profit_center_id
-     JOIN actuaries act ON act.id = p.managing_actuary_id
+     JOIN actuaries act ON act.id = p.assigned_actuary_id
      JOIN categories cat ON cat.id = p.category_id
      LEFT JOIN latest_updates lu ON lu.program_id = p.program_id AND lu.rn = 1
      LEFT JOIN program_knowledge pk ON pk.program_id = p.program_id
@@ -436,13 +910,13 @@ db_get_programs_overview <- function(con) {
     return(programs)
   }
 
-  flags_by_prog <- split(pf, pf$program_id)
+  flags_by_prog <- split(pf, as.character(pf$program_id))
 
   programs$flags <- lapply(programs$program_id, function(pid) {
-    res <- flags_by_prog[[pid]]
+    res <- flags_by_prog[[as.character(pid)]]
     if (is.null(res)) {
       tibble::tibble(
-        program_id = character(),
+        program_id = integer(),
         flag_id = integer(),
         flag_name = character(),
         tone = character(),
@@ -465,6 +939,11 @@ db_get_programs_overview <- function(con) {
 }
 
 db_get_program_detail <- function(con, program_id) {
+  pid <- parse_program_id(program_id)
+  if (is.na(pid)) {
+    return(NULL)
+  }
+
   prog <- tibble::as_tibble(DBI::dbGetQuery(
     con,
     "SELECT
@@ -472,12 +951,14 @@ db_get_program_detail <- function(con, program_id) {
        p.name,
        p.profit_center_id,
        pc.name AS profit_center_name,
+       pc.business_code AS profit_center_code,
        pc.is_archived AS profit_center_archived,
-       p.managing_actuary_id,
-       act.name AS managing_actuary_name,
-       act.is_archived AS managing_actuary_archived,
+       p.assigned_actuary_id,
+       act.name AS assigned_actuary_name,
+       act.is_archived AS assigned_actuary_archived,
        p.category_id,
        cat.name AS category_name,
+       cat.tone AS category_tone,
        cat.is_archived AS category_archived,
        p.status,
        p.program_health,
@@ -485,11 +966,11 @@ db_get_program_detail <- function(con, program_id) {
        p.updated_at
      FROM programs p
      JOIN profit_centers pc ON pc.id = p.profit_center_id
-     JOIN actuaries act ON act.id = p.managing_actuary_id
+     JOIN actuaries act ON act.id = p.assigned_actuary_id
      JOIN categories cat ON cat.id = p.category_id
      WHERE p.program_id = ?
      LIMIT 1",
-    params = list(as.character(program_id))
+    params = list(pid)
   ))
 
   if (nrow(prog) == 0L) {
@@ -503,7 +984,7 @@ db_get_program_detail <- function(con, program_id) {
      JOIN flags f ON f.id = pf.flag_id
      WHERE pf.program_id = ?
      ORDER BY f.sort_order ASC, f.name COLLATE NOCASE ASC",
-    params = list(as.character(program_id))
+    params = list(pid)
   ))
 
   updates <- tibble::as_tibble(DBI::dbGetQuery(
@@ -522,7 +1003,7 @@ db_get_program_detail <- function(con, program_id) {
      JOIN actuaries a ON a.id = su.author_id
      WHERE su.program_id = ?
      ORDER BY su.created_at DESC, su.id DESC",
-    params = list(as.character(program_id))
+    params = list(pid)
   ))
 
   knowledge <- tibble::as_tibble(DBI::dbGetQuery(
@@ -537,12 +1018,12 @@ db_get_program_detail <- function(con, program_id) {
      LEFT JOIN actuaries a ON a.id = pk.updated_by_id
      WHERE pk.program_id = ?
      LIMIT 1",
-    params = list(as.character(program_id))
+    params = list(pid)
   ))
 
   if (nrow(knowledge) == 0L) {
     knowledge <- tibble::tibble(
-      program_id = as.character(program_id),
+      program_id = pid,
       content_md = "",
       updated_at = NA_character_,
       updated_by_id = NA_integer_,
@@ -562,7 +1043,7 @@ db_create_program <- function(
   con,
   name,
   profit_center_id,
-  managing_actuary_id,
+  assigned_actuary_id,
   category_id,
   status = "Active",
   program_health = "High",
@@ -582,10 +1063,10 @@ db_create_program <- function(
   }
 
   pc_id <- as.integer(profit_center_id)
-  act_id <- as.integer(managing_actuary_id)
+  act_id <- as.integer(assigned_actuary_id)
   cat_id <- as.integer(category_id)
   if (is.na(pc_id) || is.na(act_id) || is.na(cat_id)) {
-    stop("Profit Center, Managing Actuary, and Category are required.", call. = FALSE)
+    stop("Profit Center, Assigned Actuary, and Category are required.", call. = FALSE)
   }
 
   clean_flags <- unique(stats::na.omit(as.integer(flag_ids)))
@@ -596,16 +1077,13 @@ db_create_program <- function(
     DBI::dbExecute(
       con,
       "INSERT INTO programs (
-         name, profit_center_id, managing_actuary_id, category_id,
+         name, profit_center_id, assigned_actuary_id, category_id,
          status, program_health, created_at, updated_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       params = list(clean_name, pc_id, act_id, cat_id, status, program_health, ts, ts)
     )
 
-    new_pid <- DBI::dbGetQuery(
-      con,
-      "SELECT program_id FROM programs WHERE rowid = last_insert_rowid()"
-    )$program_id[[1L]]
+    new_pid <- as.integer(DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[[1L]])
 
     DBI::dbExecute(
       con,
@@ -645,13 +1123,16 @@ db_update_program <- function(
   program_id,
   name,
   profit_center_id,
-  managing_actuary_id,
+  assigned_actuary_id,
   category_id,
   status,
   program_health,
   flag_ids = integer()
 ) {
-  pid <- as.character(program_id)
+  pid <- parse_program_id(program_id)
+  if (is.na(pid)) {
+    stop("Invalid Program ID.", call. = FALSE)
+  }
   clean_name <- stringr::str_squish(as.character(name %||% ""))
   if (!nzchar(clean_name)) {
     stop("Program Name cannot be blank.", call. = FALSE)
@@ -664,10 +1145,10 @@ db_update_program <- function(
   }
 
   pc_id <- as.integer(profit_center_id)
-  act_id <- as.integer(managing_actuary_id)
+  act_id <- as.integer(assigned_actuary_id)
   cat_id <- as.integer(category_id)
   if (is.na(pc_id) || is.na(act_id) || is.na(cat_id)) {
-    stop("Profit Center, Managing Actuary, and Category are required.", call. = FALSE)
+    stop("Profit Center, Assigned Actuary, and Category are required.", call. = FALSE)
   }
 
   clean_flags <- unique(stats::na.omit(as.integer(flag_ids)))
@@ -679,7 +1160,7 @@ db_update_program <- function(
       "UPDATE programs
        SET name = ?,
            profit_center_id = ?,
-           managing_actuary_id = ?,
+           assigned_actuary_id = ?,
            category_id = ?,
            status = ?,
            program_health = ?,
@@ -705,7 +1186,10 @@ db_update_program <- function(
 }
 
 db_post_status_update <- function(con, program_id, author_id, body, new_health = NULL) {
-  pid <- as.character(program_id)
+  pid <- parse_program_id(program_id)
+  if (is.na(pid)) {
+    stop("Invalid Program ID.", call. = FALSE)
+  }
   auth_id <- as.integer(author_id)
   clean_body <- stringr::str_trim(as.character(body %||% ""))
 
@@ -760,7 +1244,10 @@ db_post_status_update <- function(con, program_id, author_id, body, new_health =
 }
 
 db_edit_latest_status_update <- function(con, program_id, update_id, body) {
-  pid <- as.character(program_id)
+  pid <- parse_program_id(program_id)
+  if (is.na(pid)) {
+    stop("Invalid Program ID.", call. = FALSE)
+  }
   upd_id <- as.integer(update_id)
   clean_body <- stringr::str_trim(as.character(body %||% ""))
 
@@ -791,7 +1278,10 @@ db_edit_latest_status_update <- function(con, program_id, update_id, body) {
 }
 
 db_save_knowledge <- function(con, program_id, content_md, author_id) {
-  pid <- as.character(program_id)
+  pid <- parse_program_id(program_id)
+  if (is.na(pid)) {
+    stop("Invalid Program ID.", call. = FALSE)
+  }
   auth_id <- as.integer(author_id)
   if (is.na(auth_id)) {
     stop("An active actuary must be selected in 'Acting as'.", call. = FALSE)
@@ -811,9 +1301,4 @@ db_save_knowledge <- function(con, program_id, content_md, author_id) {
   )
 
   invisible(TRUE)
-}
-
-# Null-coalescing operator fallback for older utility patterns (R 4.4+ has %||%, keep explicit guard)
-`%||%` <- function(x, y) {
-  if (is.null(x) || length(x) == 0L) y else x
 }

@@ -47,7 +47,7 @@ mod_programs_ui <- function(id) {
         class = "apc-filter-group",
         shiny::selectizeInput(
           ns("actuary"),
-          label = "Managing Actuary",
+          label = "Assigned Actuary",
           choices = character(),
           multiple = TRUE,
           width = "100%",
@@ -155,7 +155,12 @@ mod_programs_server <- function(
         keep <- (df$is_archived == 0L) | (df$usage_count > 0L)
         sub_df <- df[keep, , drop = FALSE]
         if (nrow(sub_df) == 0L) return(character())
-        labels <- ifelse(sub_df$is_archived == 1L, paste0(sub_df$name, " (Archived)"), sub_df$name)
+        base_labels <- if ("business_code" %in% names(sub_df)) {
+          format_profit_center(sub_df$name, sub_df$business_code)
+        } else {
+          sub_df$name
+        }
+        labels <- ifelse(sub_df$is_archived == 1L, paste0(base_labels, " (Archived)"), base_labels)
         stats::setNames(as.character(sub_df$id), labels)
       }
 
@@ -244,8 +249,8 @@ mod_programs_server <- function(
 
     # Row selection -> open slide-over drawer
     shiny::observeEvent(input$row_clicked, {
-      pid <- input$row_clicked$program_id
-      if (is.null(pid) || !nzchar(pid)) return()
+      pid <- parse_program_id(input$row_clicked$program_id)
+      if (is.na(pid)) return()
       rv_selected_program_id(pid)
       open_drawer_fn()
     })
@@ -276,7 +281,7 @@ mod_programs_server <- function(
         df <- df[df$profit_center_id %in% as.integer(input$profit_center), , drop = FALSE]
       }
       if (length(input$actuary) > 0L) {
-        df <- df[df$managing_actuary_id %in% as.integer(input$actuary), , drop = FALSE]
+        df <- df[df$assigned_actuary_id %in% as.integer(input$actuary), , drop = FALSE]
       }
       if (length(input$category) > 0L) {
         df <- df[df$category_id %in% as.integer(input$category), , drop = FALSE]
@@ -298,15 +303,17 @@ mod_programs_server <- function(
         df <- df[keep, , drop = FALSE]
       }
 
-      # 5. Free-text search: Program Name, latest status update, knowledge notes
+      # 5. Free-text search: Program Name, Profit Center code, latest status update, knowledge notes
       #    (EXPLICITLY excludes program_id per specification)
       q <- stringr::str_trim(as.character(input$search %||% ""))
       if (nzchar(q) && nrow(df) > 0L) {
         q_low <- tolower(q)
         hay_name <- tolower(df$name)
+        hay_pc   <- tolower(ifelse(is.na(df$profit_center_code), "", df$profit_center_code))
         hay_upd  <- tolower(ifelse(is.na(df$latest_update_body), "", df$latest_update_body))
         hay_note <- tolower(ifelse(is.na(df$knowledge_md), "", df$knowledge_md))
         keep <- grepl(q_low, hay_name, fixed = TRUE) |
+          grepl(q_low, hay_pc, fixed = TRUE) |
           grepl(q_low, hay_upd, fixed = TRUE) |
           grepl(q_low, hay_note, fixed = TRUE)
         df <- df[keep, , drop = FALSE]
@@ -321,8 +328,8 @@ mod_programs_server <- function(
       ord <- switch(
         s$col,
         name          = order(tolower(df$name), decreasing = is_desc),
-        profit_center = order(tolower(df$profit_center_name), tolower(df$name), decreasing = is_desc),
-        actuary       = order(tolower(df$managing_actuary_name), tolower(df$name), decreasing = is_desc),
+        profit_center = order(df$profit_center_code, tolower(df$profit_center_name), tolower(df$name), decreasing = is_desc),
+        actuary       = order(tolower(df$assigned_actuary_name), tolower(df$name), decreasing = is_desc),
         category      = order(tolower(df$category_name), tolower(df$name), decreasing = is_desc),
         health        = {
           rank_map <- c("Low" = 1L, "Medium" = 2L, "High" = 3L)
@@ -383,7 +390,7 @@ mod_programs_server <- function(
         ),
         make_kpi(
           "flagged", "Flagged", n_flagged,
-          "Active with 1+ controlled flags",
+          "Active programs with 1+ flags",
           "dot-slate",
           identical(kpi_now, "flagged")
         ),
@@ -464,8 +471,8 @@ mod_programs_server <- function(
       }
 
       rows <- lapply(seq_len(nrow(df)), function(i) {
-        pid <- df$program_id[[i]]
-        is_sel <- identical(pid, sel_pid)
+        pid <- as.integer(df$program_id[[i]])
+        is_sel <- identical(pid, parse_program_id(sel_pid))
         upd_body <- df$latest_update_body[[i]]
         upd_at   <- df$latest_update_at[[i]]
         stale    <- isTRUE(df$is_stale[[i]]) && identical(df$status[[i]], "Active")
@@ -508,10 +515,14 @@ mod_programs_server <- function(
               if (identical(df$status[[i]], "Inactive")) status_badge("Inactive")
             )
           ),
-          htmltools::tags$td(df$profit_center_name[[i]]),
-          htmltools::tags$td(df$managing_actuary_name[[i]]),
           htmltools::tags$td(
-            htmltools::tags$span(class = "apc-category-text", df$category_name[[i]])
+            htmltools::tags$span(class = "apc-pc-code", df$profit_center_code[[i]]),
+            htmltools::tags$span(class = "apc-pc-sep", " - "),
+            htmltools::tags$span(df$profit_center_name[[i]])
+          ),
+          htmltools::tags$td(df$assigned_actuary_name[[i]]),
+          htmltools::tags$td(
+            category_chip(df$category_name[[i]], tone = df$category_tone[[i]])
           ),
           htmltools::tags$td(health_pill(df$program_health[[i]])),
           htmltools::tags$td(flag_chips_inline(df$flags[[i]], max_show = 3L)),
@@ -529,7 +540,7 @@ mod_programs_server <- function(
               htmltools::tags$tr(
                 make_th("Program Name", "name"),
                 make_th("Profit Center", "profit_center"),
-                make_th("Managing Actuary", "actuary"),
+                make_th("Assigned Actuary", "actuary"),
                 make_th("Category", "category"),
                 make_th("Health", "health"),
                 make_th("Flags", "flags"),
@@ -563,10 +574,6 @@ mod_programs_server <- function(
           ),
           size = "l",
           easyClose = FALSE,
-          htmltools::tags$p(
-            class = "text-muted small mb-3",
-            "An immutable ProgramId UID will be auto-generated in SQLite when saved."
-          ),
           shiny::textInput(
             ns("new_name"), "Program Name *",
             placeholder = "e.g., Midwest Commercial Umbrella",
@@ -576,7 +583,7 @@ mod_programs_server <- function(
             col_widths = c(4, 4, 4),
             shiny::selectInput(ns("new_pc"), "Profit Center *", choices = pc_ch, width = "100%"),
             shiny::selectInput(
-              ns("new_actuary"), "Managing Actuary *",
+              ns("new_actuary"), "Assigned Actuary *",
               choices = act_ch, selected = default_act, width = "100%"
             ),
             shiny::selectInput(ns("new_category"), "Category *", choices = cat_ch, width = "100%")
@@ -623,7 +630,7 @@ mod_programs_server <- function(
             con                 = con,
             name                = input$new_name,
             profit_center_id    = input$new_pc,
-            managing_actuary_id = input$new_actuary,
+            assigned_actuary_id = input$new_actuary,
             category_id         = input$new_category,
             status              = input$new_status,
             program_health      = input$new_health,

@@ -1,0 +1,31 @@
+# _brand.yml
+# Unified brand configuration for Actuarial Program Catalog.
+# Loaded natively via bslib + brand.yml when installed, or via the built-in yaml fallback in R/brand.R.
+
+meta:
+  name:
+    short: Program Catalog
+    full: Actuarial Program Catalog
+
+color:
+  palette:
+    navy: "#1E3A5F"
+    slate-900: "#0F172A"
+    slate-600: "#475569"
+    slate-50: "#F8FAFC"
+    emerald-800: "#065F46"
+    amber-800: "#92400E"
+    red-800: "#991B1B"
+  background: slate-50
+  foreground: slate-900
+  primary: navy
+  secondary: slate-600
+  success: emerald-800
+  warning: amber-800
+  danger: red-800
+
+typography:
+  base:
+    family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif
+  monospace:
+    family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace

@@ -15,23 +15,27 @@ db_seed_if_empty <- function(db_path = DB_PATH) {
 
     DBI::dbWithTransaction(con, {
       # 1. Controlled Reference Lists -----------------------------------------
-      profit_centers <- c(
-        "Commercial Property",
-        "Casualty & Specialty",
-        "Public Sector",
-        "Excess & Surplus"
+      profit_centers_def <- list(
+        list(name = "Commercial Property",  code = "101"),
+        list(name = "Casualty & Specialty", code = "201"),
+        list(name = "Public Sector",        code = "301"),
+        list(name = "Excess & Surplus",     code = "401")
       )
-      pc_ids <- setNames(integer(length(profit_centers)), profit_centers)
-      for (i in seq_along(profit_centers)) {
+      pc_ids <- setNames(
+        integer(length(profit_centers_def)),
+        vapply(profit_centers_def, `[[`, character(1), "name")
+      )
+      for (i in seq_along(profit_centers_def)) {
+        pc <- profit_centers_def[[i]]
         DBI::dbExecute(
           con,
-          "INSERT OR IGNORE INTO profit_centers (name, sort_order) VALUES (?, ?)",
-          params = list(profit_centers[[i]], i)
+          "INSERT OR IGNORE INTO profit_centers (name, business_code, sort_order) VALUES (?, ?, ?)",
+          params = list(pc$name, pc$code, i)
         )
-        pc_ids[[profit_centers[[i]]]] <- DBI::dbGetQuery(
+        pc_ids[[pc$name]] <- DBI::dbGetQuery(
           con,
           "SELECT id FROM profit_centers WHERE name = ?",
-          params = list(profit_centers[[i]])
+          params = list(pc$name)
         )$id[[1L]]
       }
 
@@ -56,24 +60,28 @@ db_seed_if_empty <- function(db_path = DB_PATH) {
         )$id[[1L]]
       }
 
-      categories <- c(
-        "CAT",
-        "Niche",
-        "Public Entity",
-        "Specialty Casualty",
-        "Workers Comp"
+      categories_def <- list(
+        list(name = "CAT",                tone = "crimson"),
+        list(name = "Niche",              tone = "violet"),
+        list(name = "Public Entity",      tone = "sky"),
+        list(name = "Specialty Casualty", tone = "indigo"),
+        list(name = "Workers Comp",       tone = "emerald")
       )
-      cat_ids <- setNames(integer(length(categories)), categories)
-      for (i in seq_along(categories)) {
+      cat_ids <- setNames(
+        integer(length(categories_def)),
+        vapply(categories_def, `[[`, character(1), "name")
+      )
+      for (i in seq_along(categories_def)) {
+        cat_item <- categories_def[[i]]
         DBI::dbExecute(
           con,
-          "INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, ?)",
-          params = list(categories[[i]], i)
+          "INSERT OR IGNORE INTO categories (name, tone, sort_order) VALUES (?, ?, ?)",
+          params = list(cat_item$name, cat_item$tone, i)
         )
-        cat_ids[[categories[[i]]]] <- DBI::dbGetQuery(
+        cat_ids[[cat_item$name]] <- DBI::dbGetQuery(
           con,
           "SELECT id FROM categories WHERE name = ?",
-          params = list(categories[[i]])
+          params = list(cat_item$name)
         )$id[[1L]]
       }
 
@@ -140,7 +148,7 @@ db_seed_if_empty <- function(db_path = DB_PATH) {
           updates = list(
             list(
               days = 9, author = "David Morales", hb = NA_character_, ha = NA_character_,
-              body = "Filed +8.2% GL rate revision across 14 core states via SERFF; carrier compliance requested supplemental severity trend exhibit by month-end."
+              body = "Filed +8.2% GL rate revision across 14 core states in SERFF; carrier compliance requested supplemental severity trend exhibit by month-end."
             ),
             list(
               days = 52, author = "David Morales", hb = "High", ha = "Medium",
@@ -175,7 +183,7 @@ db_seed_if_empty <- function(db_path = DB_PATH) {
           ),
           knowledge = paste(
             "### Launch & Integration Reference",
-            "- Uses **IoT telematics credit** (up to 7.5%) verified at bind via API.",
+            "- Uses **IoT telematics credit** (up to 7.5%) verified automatically at bind.",
             "- Loss triangle history is insufficient for standalone credibility; pricing currently blends industry inland marine benchmarks (70%) with MGA historical book (30%).",
             sep = "\n"
           ),
@@ -189,7 +197,7 @@ db_seed_if_empty <- function(db_path = DB_PATH) {
           updates = list(
             list(
               days = 12, author = "Thomas Lindholm", hb = NA_character_, ha = NA_character_,
-              body = "Q3 reserve review confirmed 2.8 pts favorable indemnity development on AY2022–2023. NCCI loss cost updates ingested cleanly into rating tables."
+              body = "Q3 reserve review confirmed 2.8 pts favorable indemnity development on AY2022–2023. NCCI loss cost updates loaded cleanly into rating tables."
             ),
             list(
               days = 61, author = "Thomas Lindholm", hb = NA_character_, ha = NA_character_,
@@ -320,7 +328,7 @@ db_seed_if_empty <- function(db_path = DB_PATH) {
           knowledge = paste(
             "### Onboarding Checklist",
             "- Program approved by Product Committee; awaiting first production bordereau from MGA partner.",
-            "- Automated downstream schema validated in staging environment.",
+            "- Automated downstream data feed layout verified in testing.",
             sep = "\n"
           ),
           knowledge_days = 2, knowledge_author = "David Morales"
@@ -411,7 +419,7 @@ db_seed_if_empty <- function(db_path = DB_PATH) {
         DBI::dbExecute(
           con,
           "INSERT INTO programs (
-             name, profit_center_id, managing_actuary_id, category_id,
+             name, profit_center_id, assigned_actuary_id, category_id,
              status, program_health, created_at, updated_at
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
           params = list(
@@ -426,10 +434,7 @@ db_seed_if_empty <- function(db_path = DB_PATH) {
           )
         )
 
-        pid <- DBI::dbGetQuery(
-          con,
-          "SELECT program_id FROM programs WHERE rowid = last_insert_rowid()"
-        )$program_id[[1L]]
+        pid <- as.integer(DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[[1L]])
 
         for (fname in p$flags) {
           DBI::dbExecute(

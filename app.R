@@ -18,6 +18,7 @@ library(glue)
 library(lubridate)
 
 source(file.path("R", "db.R"))
+source(file.path("R", "brand.R"))
 source(file.path("R", "seed.R"))
 source(file.path("R", "ui_helpers.R"))
 source(file.path("R", "mod_programs.R"))
@@ -33,26 +34,16 @@ initial_actuaries <- with_db(function(con) {
   stats::setNames(as.character(acts$id), acts$name)
 }, db_path = DB_PATH)
 
-app_theme <- bslib::bs_theme(
-  version   = 5,
-  preset    = "shiny",
-  bg        = "#F8FAFC",
-  fg        = "#0F172A",
-  primary   = "#1E3A5F",
-  secondary = "#475569",
-  success   = "#065F46",
-  warning   = "#92400E",
-  danger    = "#991B1B"
-) |>
-  bslib::bs_add_rules(sass::sass_file(file.path("www", "custom.scss")))
+brand_meta <- load_brand_meta()
+app_theme  <- build_app_theme()
 
 ui <- bslib::page_navbar(
   id           = "main_nav",
   title        = htmltools::tags$span(
     fontawesome::fa("shield-halved", a11y = "deco"),
-    "Program Catalog"
+    brand_meta$short_name
   ),
-  window_title = "Actuarial Program Catalog",
+  window_title = brand_meta$full_name,
   theme        = app_theme,
   fillable     = FALSE,
   header       = htmltools::tags$head(
@@ -83,6 +74,12 @@ ui <- bslib::page_navbar(
         selected  = if (length(initial_actuaries) > 0L) unname(initial_actuaries[[1L]]) else NULL,
         selectize = FALSE
       )
+    )
+  ),
+  bslib::nav_item(
+    htmltools::tags$div(
+      class = "apc-theme-toggle",
+      bslib::input_dark_mode(id = "color_mode", mode = "light")
     )
   )
 )
