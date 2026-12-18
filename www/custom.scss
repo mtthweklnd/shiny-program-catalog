@@ -1,0 +1,886 @@
+// www/custom.scss
+// Crisp corporate light theme refinements for Actuarial Program Catalog.
+
+:root {
+  --apc-canvas: #F8FAFC;
+  --apc-surface: #FFFFFF;
+  --apc-surface-subtle: #F1F5F9;
+  --apc-border: #E2E8F0;
+  --apc-border-strong: #CBD5E1;
+  --apc-ink: #0F172A;
+  --apc-ink-secondary: #475569;
+  --apc-ink-muted: #64748B;
+  --apc-navy: #1E3A5F;
+  --apc-navy-hover: #152943;
+  --apc-navy-soft: #EFF4FA;
+  --apc-radius: 0.5rem;
+}
+
+body {
+  background-color: var(--apc-canvas);
+  color: var(--apc-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.apc-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.apc-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+// ---------------------------------------------------------------------------
+// Navbar & "Acting as" Utility
+// ---------------------------------------------------------------------------
+.navbar {
+  background-color: var(--apc-surface) !important;
+  border-bottom: 1px solid var(--apc-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+}
+
+.navbar-brand {
+  font-weight: 650;
+  color: var(--apc-navy) !important;
+  letter-spacing: -0.015em;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.navbar-nav .nav-link {
+  color: var(--apc-ink-secondary) !important;
+  font-weight: 500;
+  font-size: 0.92rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: 0.375rem;
+  transition: color 0.15s ease, background-color 0.15s ease;
+
+  &:hover {
+    color: var(--apc-navy) !important;
+    background-color: var(--apc-surface-subtle);
+  }
+
+  &.active {
+    color: var(--apc-navy) !important;
+    background-color: var(--apc-navy-soft);
+    font-weight: 600;
+  }
+}
+
+.apc-acting-as {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0.6rem;
+  background: var(--apc-surface-subtle);
+  border: 1px solid var(--apc-border);
+  border-radius: 0.45rem;
+
+  .apc-acting-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--apc-ink-muted);
+    white-space: nowrap;
+    margin: 0;
+  }
+
+  .shiny-input-container {
+    margin-bottom: 0 !important;
+    width: auto !important;
+    min-width: 155px;
+  }
+
+  .form-select {
+    font-size: 0.84rem;
+    font-weight: 500;
+    padding: 0.2rem 1.85rem 0.2rem 0.55rem;
+    border-color: transparent;
+    background-color: transparent;
+    color: var(--apc-ink);
+    box-shadow: none !important;
+    cursor: pointer;
+
+    &:hover, &:focus {
+      background-color: var(--apc-surface);
+      border-color: var(--apc-border-strong);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar Filters
+// ---------------------------------------------------------------------------
+.bslib-sidebar-layout > .sidebar {
+  background-color: var(--apc-surface) !important;
+  border-right: 1px solid var(--apc-border);
+}
+
+.apc-sidebar-section-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--apc-ink-muted);
+  margin-bottom: 0.75rem;
+}
+
+.apc-filter-group {
+  margin-bottom: 0.85rem;
+
+  .control-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--apc-ink-secondary);
+    margin-bottom: 0.3rem;
+  }
+
+  .form-control, .form-select, .selectize-input {
+    font-size: 0.85rem;
+    border-color: var(--apc-border-strong);
+    border-radius: 0.4rem;
+  }
+}
+
+.apc-flag-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.3rem;
+
+  .control-label {
+    margin-bottom: 0;
+  }
+
+  .shiny-input-radiogroup {
+    margin-bottom: 0 !important;
+    width: auto !important;
+  }
+
+  .shiny-options-group {
+    display: inline-flex;
+    gap: 0.25rem;
+    background: var(--apc-surface-subtle);
+    padding: 2px;
+    border-radius: 0.35rem;
+    border: 1px solid var(--apc-border);
+  }
+
+  .radio-inline {
+    margin: 0 !important;
+    padding: 0 !important;
+
+    input[type="radio"] {
+      display: none;
+    }
+
+    span {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.12rem 0.5rem;
+      border-radius: 0.25rem;
+      color: var(--apc-ink-muted);
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+
+    input[type="radio"]:checked + span {
+      background-color: var(--apc-surface);
+      color: var(--apc-navy);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Clickable KPI Summary Bar
+// ---------------------------------------------------------------------------
+.apc-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+
+  @media (max-width: 991.98px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.apc-kpi-card {
+  background: var(--apc-surface);
+  border: 1px solid var(--apc-border);
+  border-radius: var(--apc-radius);
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  text-align: left;
+  width: 100%;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+
+  &:hover {
+    border-color: var(--apc-border-strong);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  }
+
+  &.is-active {
+    border-color: var(--apc-navy);
+    background-color: var(--apc-navy-soft);
+    box-shadow: 0 0 0 1px var(--apc-navy);
+  }
+
+  .apc-kpi-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--apc-ink-muted);
+  }
+
+  .apc-kpi-value {
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--apc-ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .apc-kpi-sub {
+    font-size: 0.74rem;
+    color: var(--apc-ink-muted);
+  }
+
+  .apc-kpi-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+
+    &.dot-navy  { background-color: var(--apc-navy); }
+    &.dot-red   { background-color: #DC2626; }
+    &.dot-amber { background-color: #D97706; }
+    &.dot-slate { background-color: #475569; }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Toolbar & Native Bootstrap 5 Program Table
+// ---------------------------------------------------------------------------
+.apc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.apc-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.apc-result-count {
+  font-size: 0.85rem;
+  color: var(--apc-ink-secondary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.apc-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--apc-navy);
+  background: var(--apc-navy-soft);
+  border: 1px solid #BFDBFE;
+  border-radius: 999px;
+  padding: 0.15rem 0.6rem;
+}
+
+.apc-table-card {
+  background: var(--apc-surface);
+  border: 1px solid var(--apc-border);
+  border-radius: var(--apc-radius);
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.apc-table-scroll {
+  overflow-x: auto;
+}
+
+.apc-table {
+  margin-bottom: 0;
+  font-size: 0.86rem;
+  border-collapse: separate;
+  border-spacing: 0;
+
+  thead th {
+    background-color: var(--apc-surface-subtle);
+    color: var(--apc-ink-muted);
+    font-size: 0.73rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 1px solid var(--apc-border);
+    padding: 0.65rem 0.85rem;
+    white-space: nowrap;
+    vertical-align: middle;
+
+    &.apc-sortable-th {
+      cursor: pointer;
+      user-select: none;
+      transition: color 0.12s ease, background-color 0.12s ease;
+
+      &:hover {
+        color: var(--apc-navy);
+        background-color: #E8EEF5;
+      }
+    }
+  }
+
+  tbody td {
+    padding: 0.7rem 0.85rem;
+    border-bottom: 1px solid var(--apc-border);
+    vertical-align: middle;
+    color: var(--apc-ink-secondary);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  tbody tr.apc-row-selectable {
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+
+    &:hover td {
+      background-color: #F8FAFC;
+    }
+
+    &.is-selected td {
+      background-color: var(--apc-navy-soft);
+    }
+
+    &.is-selected td:first-child {
+      box-shadow: inset 3px 0 0 var(--apc-navy);
+    }
+  }
+}
+
+.apc-sort-icon {
+  margin-left: 0.35rem;
+  font-size: 0.7rem;
+  opacity: 0.4;
+
+  &.is-active {
+    opacity: 1;
+    color: var(--apc-navy);
+  }
+}
+
+.apc-prog-name-cell {
+  font-weight: 600;
+  color: var(--apc-ink);
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 190px;
+}
+
+.apc-category-text {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--apc-ink-secondary);
+  background: var(--apc-surface-subtle);
+  border: 1px solid var(--apc-border);
+  border-radius: 0.3rem;
+  padding: 0.1rem 0.45rem;
+  white-space: nowrap;
+}
+
+.apc-latest-cell {
+  max-width: 300px;
+  min-width: 210px;
+}
+
+.apc-latest-snippet {
+  color: var(--apc-ink);
+  font-size: 0.83rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apc-latest-meta {
+  font-size: 0.74rem;
+  color: var(--apc-ink-muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.12rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+
+  .apc-stale-tag {
+    color: #B45309;
+    font-weight: 600;
+  }
+}
+
+.apc-muted-dash {
+  color: #94A3B8;
+}
+
+// ---------------------------------------------------------------------------
+// Semantic Pills (Health, Status, Controlled Flags)
+// ---------------------------------------------------------------------------
+.apc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.16rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.apc-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.apc-health-high {
+  background-color: #ECFDF5;
+  color: #065F46;
+  border-color: #A7F3D0;
+}
+
+.apc-health-medium {
+  background-color: #FFFBEB;
+  color: #92400E;
+  border-color: #FDE68A;
+}
+
+.apc-health-low {
+  background-color: #FEF2F2;
+  color: #991B1B;
+  border-color: #FECACA;
+}
+
+.apc-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.apc-status-active {
+  background-color: #EFF6FF;
+  color: #1E40AF;
+  border: 1px solid #BFDBFE;
+}
+
+.apc-status-inactive {
+  background-color: #F1F5F9;
+  color: #475569;
+  border: 1px solid #CBD5E1;
+}
+
+.apc-flag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+  min-width: 140px;
+}
+
+.apc-flag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border-radius: 0.32rem;
+  font-size: 0.73rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  border: 1px solid transparent;
+
+  &.is-archived {
+    opacity: 0.72;
+    border-style: dashed;
+  }
+}
+
+.apc-tone-slate  { background: #F1F5F9; color: #334155; border-color: #CBD5E1; }
+.apc-tone-navy   { background: #EFF4FA; color: #1E3A5F; border-color: #C7D7EA; }
+.apc-tone-teal   { background: #F0FDFA; color: #115E59; border-color: #99F6E4; }
+.apc-tone-amber  { background: #FFFBEB; color: #92400E; border-color: #FDE68A; }
+.apc-tone-rose   { background: #FFF1F2; color: #9F1239; border-color: #FECDD3; }
+.apc-tone-indigo { background: #EEF2FF; color: #3730A3; border-color: #C7D2FE; }
+.apc-tone-sage   { background: #F0FDF4; color: #166534; border-color: #BBF7D0; }
+
+.apc-flag-overflow {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.42rem;
+  border-radius: 0.32rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--apc-surface-subtle);
+  color: var(--apc-ink-muted);
+  border: 1px solid var(--apc-border);
+}
+
+.apc-health-transition {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+
+  .apc-transition-arrow {
+    color: var(--apc-ink-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Slide-Over Program Detail Drawer (Bootstrap 5 Offcanvas)
+// ---------------------------------------------------------------------------
+.apc-offcanvas {
+  --bs-offcanvas-width: min(55vw, 840px);
+  border-left: 1px solid var(--apc-border);
+  box-shadow: -8px 0 28px rgba(15, 23, 42, 0.10);
+
+  @media (max-width: 991.98px) {
+    --bs-offcanvas-width: 100vw;
+  }
+
+  .offcanvas-header {
+    background: var(--apc-surface);
+    border-bottom: 1px solid var(--apc-border);
+    padding: 1rem 1.35rem;
+    align-items: flex-start;
+  }
+
+  .offcanvas-body {
+    padding: 1rem 1.35rem 1.75rem;
+    background: var(--apc-canvas);
+  }
+}
+
+.apc-drawer-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.apc-drawer-title {
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: var(--apc-ink);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.apc-drawer-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  margin-top: 0.45rem;
+  font-size: 0.78rem;
+  color: var(--apc-ink-muted);
+}
+
+.apc-uid-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--apc-surface-subtle);
+  border: 1px solid var(--apc-border);
+  border-radius: 0.32rem;
+  padding: 0.12rem 0.45rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.73rem;
+  color: var(--apc-ink-secondary);
+}
+
+.apc-copy-uid {
+  border: none;
+  background: transparent;
+  color: var(--apc-ink-muted);
+  padding: 0 0.15rem;
+  cursor: pointer;
+  line-height: 1;
+
+  &:hover {
+    color: var(--apc-navy);
+  }
+
+  &.is-copied {
+    color: #059669;
+  }
+}
+
+// Inner Tabs inside Drawer
+.apc-drawer-tabs {
+  .nav-underline {
+    border-bottom: 1px solid var(--apc-border);
+    margin-bottom: 1.15rem;
+    gap: 1.1rem;
+
+    .nav-link {
+      color: var(--apc-ink-muted);
+      font-weight: 600;
+      font-size: 0.88rem;
+      padding: 0.5rem 0.15rem;
+
+      &.active {
+        color: var(--apc-navy);
+        border-bottom-color: var(--apc-navy);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Status & Updates Tab (Current Card + Post Form + Timeline)
+// ---------------------------------------------------------------------------
+.apc-section-card {
+  background: var(--apc-surface);
+  border: 1px solid var(--apc-border);
+  border-radius: var(--apc-radius);
+  padding: 1rem 1.1rem;
+  margin-bottom: 1rem;
+}
+
+.apc-current-update-card {
+  background: var(--apc-surface);
+  border: 1px solid #C7D7EA;
+  border-left: 4px solid var(--apc-navy);
+  border-radius: var(--apc-radius);
+  padding: 1rem 1.1rem;
+  margin-bottom: 1rem;
+}
+
+.apc-update-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+}
+
+.apc-update-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--apc-navy);
+}
+
+.apc-update-meta {
+  font-size: 0.78rem;
+  color: var(--apc-ink-muted);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.apc-update-body {
+  color: var(--apc-ink);
+  font-size: 0.9rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.apc-timeline-heading {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--apc-ink-muted);
+  margin: 1.25rem 0 0.75rem;
+}
+
+.apc-timeline {
+  position: relative;
+  padding-left: 1.25rem;
+  border-left: 2px solid var(--apc-border);
+  margin-left: 0.35rem;
+}
+
+.apc-timeline-item {
+  position: relative;
+  background: var(--apc-surface);
+  border: 1px solid var(--apc-border);
+  border-radius: var(--apc-radius);
+  padding: 0.8rem 1rem;
+  margin-bottom: 0.75rem;
+
+  &::before {
+    content: "";
+    position: absolute;
+    left: -1.6rem;
+    top: 1.05rem;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--apc-surface);
+    border: 2px solid #94A3B8;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Knowledge Notes Tab (Markdown Wiki)
+// ---------------------------------------------------------------------------
+.apc-knowledge-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--apc-border);
+}
+
+.apc-knowledge-prose {
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: var(--apc-ink);
+
+  h1, h2, h3, h4 {
+    color: var(--apc-navy);
+    font-weight: 650;
+    margin-top: 1rem;
+    margin-bottom: 0.45rem;
+
+    &:first-child {
+      margin-top: 0;
+    }
+  }
+
+  h1 { font-size: 1.15rem; }
+  h2 { font-size: 1.04rem; }
+  h3 { font-size: 0.94rem; }
+
+  ul, ol {
+    padding-left: 1.25rem;
+    margin-bottom: 0.75rem;
+  }
+
+  li {
+    margin-bottom: 0.25rem;
+  }
+
+  code {
+    background: var(--apc-surface-subtle);
+    color: #0F172A;
+    padding: 0.1rem 0.35rem;
+    border-radius: 0.25rem;
+    font-size: 0.84em;
+  }
+
+  blockquote {
+    border-left: 3px solid var(--apc-border-strong);
+    padding-left: 0.85rem;
+    color: var(--apc-ink-secondary);
+  }
+}
+
+.apc-empty-inline {
+  padding: 1.25rem;
+  text-align: center;
+  color: var(--apc-ink-muted);
+  font-size: 0.86rem;
+  background: var(--apc-surface-subtle);
+  border: 1px dashed var(--apc-border-strong);
+  border-radius: var(--apc-radius);
+}
+
+.apc-empty-table {
+  padding: 2.5rem 1rem;
+  text-align: center;
+  color: var(--apc-ink-muted);
+
+  h6 {
+    color: var(--apc-ink);
+    font-weight: 600;
+    margin-bottom: 0.35rem;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Manage Lists Tab
+// ---------------------------------------------------------------------------
+.apc-manage-container {
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.apc-manage-add-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding: 0.9rem 1rem;
+  background: var(--apc-surface-subtle);
+  border: 1px solid var(--apc-border);
+  border-radius: var(--apc-radius);
+  margin-bottom: 1rem;
+
+  .shiny-input-container {
+    margin-bottom: 0 !important;
+  }
+}
+
+.apc-list-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.apc-btn-xs {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.76rem;
+  font-weight: 500;
+  border-radius: 0.32rem;
+}
+
+// Buttons refinement
+.btn-primary {
+  background-color: var(--apc-navy);
+  border-color: var(--apc-navy);
+
+  &:hover, &:focus {
+    background-color: var(--apc-navy-hover);
+    border-color: var(--apc-navy-hover);
+  }
+}
