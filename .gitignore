@@ -1,0 +1,16 @@
+# Local SQLite database runtime files
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/*.db
+
+# R / RStudio artifacts
+.Rhistory
+.RData
+.Rproj.user/
+.Ruserdata
+*.Rproj
+
+# OS files
+.DS_Store
+Thumbs.db
